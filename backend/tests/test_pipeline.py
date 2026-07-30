@@ -310,3 +310,174 @@ def test_unknown_app_gets_advisory_fuzzy_match_suggestion() -> None:
             assert unrelated.fuzzy_match_catalog_entry_id is None
         finally:
             _delete_tenant_data(db, tenant.id)
+
+
+def _grants(app_identifier: str, display_name: str, count: int) -> list[RawGrant]:
+    return [
+        RawGrant(
+            app_identifier=app_identifier,
+            display_name=display_name,
+            user_ref=f"u{i}@acme-test.example",
+            org_unit="/Engineering",
+        )
+        for i in range(count)
+    ]
+
+
+def test_scan_retires_apps_that_are_no_longer_granted() -> None:
+    """A revoked app must stop being reported as current usage.
+
+    Before this, _upsert_discovered_app only ever inserted or updated, so a tool
+    every employee had disconnected stayed in the inventory forever with its
+    last-known headcount — the exact number an operator would act on.
+    """
+    with SessionLocal() as db:
+        upsert_seed_catalog(db)
+        tenant = _make_tenant(db)
+        db.commit()
+
+        try:
+            run_scan(
+                db,
+                tenant.id,
+                FixtureCollector(
+                    _grants("openai.com", "ChatGPT", 3) + _grants("cid-notion", "Notion AI", 2)
+                ),
+            )
+            assert (
+                len(
+                    db.execute(
+                        select(DiscoveredApp).where(DiscoveredApp.tenant_id == tenant.id)
+                    ).scalars().all()
+                )
+                == 2
+            )
+
+            # Everyone revokes Notion AI; ChatGPT stays.
+            second = run_scan(db, tenant.id, FixtureCollector(_grants("openai.com", "ChatGPT", 1)))
+            assert second.stats_json["apps_retired"] == 1
+
+            rows = {
+                a.app_identifier: a
+                for a in db.execute(
+                    select(DiscoveredApp).where(DiscoveredApp.tenant_id == tenant.id)
+                ).scalars()
+            }
+            notion = rows["cid-notion"]
+            assert notion.absent_since is not None
+            assert notion.user_count == 0, "a revoked app must not report a headcount"
+            # The per-OU breakdown is a live headcount, so it goes too.
+            assert (
+                db.execute(
+                    select(DiscoveredAppOrgUnit).where(
+                        DiscoveredAppOrgUnit.discovered_app_id == notion.id
+                    )
+                ).scalars().all()
+                == []
+            )
+            # The row itself survives so any decision recorded against it does.
+            assert notion.first_seen is not None
+
+            chatgpt = rows["openai.com"]
+            assert chatgpt.absent_since is None
+            assert chatgpt.user_count == 1
+        finally:
+            _delete_tenant_data(db, tenant.id)
+
+
+def test_retired_app_is_reinstated_when_it_reappears() -> None:
+    with SessionLocal() as db:
+        upsert_seed_catalog(db)
+        tenant = _make_tenant(db)
+        db.commit()
+
+        try:
+            run_scan(db, tenant.id, FixtureCollector(_grants("cid-notion", "Notion AI", 2)))
+            run_scan(db, tenant.id, FixtureCollector([]))
+            retired = db.execute(
+                select(DiscoveredApp).where(DiscoveredApp.tenant_id == tenant.id)
+            ).scalar_one()
+            assert retired.absent_since is not None
+
+            third = run_scan(db, tenant.id, FixtureCollector(_grants("cid-notion", "Notion AI", 1)))
+            back = db.execute(
+                select(DiscoveredApp).where(DiscoveredApp.tenant_id == tenant.id)
+            ).scalar_one()
+            assert back.absent_since is None
+            assert back.user_count == 1
+            assert third.stats_json["apps_retired"] == 0
+        finally:
+            _delete_tenant_data(db, tenant.id)
+
+
+def test_failed_scan_does_not_retire_anything() -> None:
+    """A failed scan collected nothing; treating that as 'everything is gone'
+    would empty the inventory on the first transient IdP outage."""
+
+    class ExplodingCollector:
+        def collect(self):
+            raise RuntimeError("upstream 503")
+            yield  # pragma: no cover - generator marker
+
+    with SessionLocal() as db:
+        upsert_seed_catalog(db)
+        tenant = _make_tenant(db)
+        db.commit()
+
+        try:
+            run_scan(db, tenant.id, FixtureCollector(_grants("openai.com", "ChatGPT", 2)))
+            with pytest.raises(RuntimeError):
+                run_scan(db, tenant.id, ExplodingCollector())
+
+            app = db.execute(
+                select(DiscoveredApp).where(DiscoveredApp.tenant_id == tenant.id)
+            ).scalar_one()
+            assert app.absent_since is None
+            assert app.user_count == 2
+        finally:
+            _delete_tenant_data(db, tenant.id)
+
+
+def test_failed_scan_error_does_not_persist_employee_identifiers() -> None:
+    """The collectors iterate per user — GoogleWorkspaceCollector calls
+    tokens.list(userKey=<primaryEmail>) — so a mid-collection failure carries
+    that email in its message, and stats_json is served verbatim by
+    GET /tenants/{id}/scans. PRIVACY.md promises no per-user records in storage.
+    """
+
+    class FailingCollector:
+        def collect(self):
+            raise RuntimeError(
+                "HttpError 403 when requesting https://admin.googleapis.com/admin/"
+                f"directory/v1/users/{FAKE_EMAILS[0]}/tokens?alt=json: Not Authorized"
+            )
+            yield  # pragma: no cover - generator marker
+
+    with SessionLocal() as db:
+        tenant = _make_tenant(db)
+        db.commit()
+
+        try:
+            with pytest.raises(RuntimeError):
+                run_scan(db, tenant.id, FailingCollector())
+
+            scan_run = db.execute(
+                select(ScanRun).where(ScanRun.tenant_id == tenant.id)
+            ).scalar_one()
+            assert scan_run.status == "failed"
+            stored = str(scan_run.stats_json)
+            assert FAKE_EMAILS[0] not in stored
+            assert "acme-test.example" not in stored
+            # The operator still needs to know *why* it failed.
+            assert "403" in stored
+        finally:
+            _delete_tenant_data(db, tenant.id)
+
+
+def test_redact_scan_error_keeps_diagnostics_and_bounds_length() -> None:
+    from app.pipeline.run import redact_scan_error
+
+    assert redact_scan_error("timed out after 30s") == "timed out after 30s"
+    assert "[redacted]" in redact_scan_error("failed for jane.doe+work@sub.acme.example")
+    assert redact_scan_error("/users/some-opaque-id/tokens") == "/users/[redacted]/tokens"
+    assert len(redact_scan_error("x" * 5000)) <= 501

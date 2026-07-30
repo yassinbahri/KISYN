@@ -35,7 +35,11 @@ export function AppRow({
 
   return (
     <>
-      <tr className={expanded ? "row-expanded" : undefined}>
+      <tr
+        className={[expanded ? "row-expanded" : "", app.absent_since ? "row-retired" : ""]
+          .filter(Boolean)
+          .join(" ")}
+      >
         <td>
           <button
             type="button"
@@ -49,6 +53,11 @@ export function AppRow({
             </span>
             {app.display_name}
           </button>
+          {app.absent_since && (
+            <p className="retired-note">
+              No grant found since {formatTimestamp(app.absent_since)}
+            </p>
+          )}
           {app.possible_match && (
             <p className="possible-match-note">
               Possible match: {app.possible_match.catalog_entry_name} ({Math.round(app.possible_match.score)}%
@@ -83,6 +92,12 @@ export function AppRow({
                   <dd>{formatTimestamp(app.first_seen)}</dd>
                   <dt>Last seen</dt>
                   <dd>{formatTimestamp(app.last_seen)}</dd>
+                  {app.absent_since && (
+                    <>
+                      <dt>No longer granted since</dt>
+                      <dd>{formatTimestamp(app.absent_since)}</dd>
+                    </>
+                  )}
                   <dt>Identifier</dt>
                   <dd className="mono">{app.app_identifier}</dd>
                 </dl>

@@ -53,6 +53,9 @@ class DiscoveredAppOut(BaseModel):
     status: str
     first_seen: datetime
     last_seen: datetime
+    # Non-null once a completed scan stopped finding the app (every grant
+    # revoked). Such apps are served in `retired`, never in known/unknown.
+    absent_since: datetime | None = None
     org_units: list[OrgUnitBreakdownOut] = []
     act_risk_tier: str = "unclassified"
     scope_risk_tier: str = "unclassified"
@@ -65,6 +68,10 @@ class DiscoveredAppOut(BaseModel):
 class InventoryOut(BaseModel):
     known: list[DiscoveredAppOut]
     unknown: list[DiscoveredAppOut]
+    # Apps the latest scans no longer find. Kept out of known/unknown so the
+    # headline counts describe current exposure, but still returned so an
+    # operator can see a tool was dropped (and its decision history survives).
+    retired: list[DiscoveredAppOut] = []
     org_units_suppressed: int = 0
 
 

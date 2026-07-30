@@ -1,7 +1,8 @@
+import re
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,34 @@ from app.pipeline.normalize import normalize
 
 class ScanAlreadyRunningError(Exception):
     """A scan is already in progress for this tenant (uq_scan_runs_one_running_per_tenant)."""
+
+
+# Anything shaped like an employee identifier. Collectors iterate per user —
+# GoogleWorkspaceCollector calls tokens.list(userKey=<primaryEmail>) — so a
+# failure mid-collection carries that email in its message, and the resulting
+# str(exc) used to be persisted verbatim into scan_runs.stats_json and served
+# back by GET /tenants/{id}/scans. That silently breaks the product's central
+# promise (PRIVACY.md "No per-user records in storage"): the aggregate() step
+# is careful never to let a user_ref through, and the error path undid it.
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# Google/Entra put the userKey directly in the request path.
+_USER_PATH_RE = re.compile(r"(/users/)[^/\s?]+", re.I)
+_ERROR_MAX_CHARS = 500
+
+
+def redact_scan_error(message: str) -> str:
+    """Strip employee identifiers from a collector error before it is stored.
+
+    Deliberately redacts rather than dropping the message entirely: the
+    operator still needs to know *why* a scan failed (403 vs. timeout vs.
+    quota), and that diagnostic value survives redaction fine. Truncated too,
+    so a huge upstream HTML error body can't bloat every scan row.
+    """
+    redacted = _USER_PATH_RE.sub(r"\1[redacted]", message)
+    redacted = _EMAIL_RE.sub("[redacted]", redacted)
+    if len(redacted) > _ERROR_MAX_CHARS:
+        redacted = redacted[:_ERROR_MAX_CHARS].rstrip() + "…"
+    return redacted
 
 
 def run_scan(db: Session, tenant_id: uuid.UUID, collector: Collector) -> ScanRun:
@@ -56,6 +85,9 @@ def run_scan(db: Session, tenant_id: uuid.UUID, collector: Collector) -> ScanRun
         org_units_suppressed = _upsert_org_unit_counts(
             db, tenant_id, discovered_apps_by_identifier, org_unit_aggregates, now
         )
+        apps_retired = _retire_absent_apps(
+            db, tenant_id, set(discovered_apps_by_identifier), now
+        )
 
         scan_run.finished_at = now
         scan_run.status = "completed"
@@ -64,11 +96,12 @@ def run_scan(db: Session, tenant_id: uuid.UUID, collector: Collector) -> ScanRun
             "apps_discovered": len(aggregated),
             "unknown_apps": sum(1 for a in aggregated if a.status == "unknown"),
             "org_units_suppressed": org_units_suppressed,
+            "apps_retired": apps_retired,
         }
     except Exception as exc:
         scan_run.finished_at = datetime.now(timezone.utc)
         scan_run.status = "failed"
-        scan_run.stats_json = {"error": str(exc)}
+        scan_run.stats_json = {"error": redact_scan_error(str(exc))}
         db.commit()
         raise
 
@@ -122,7 +155,47 @@ def _upsert_discovered_app(
     existing.scope_risk_reasons = scope_risk.reasons
     existing.fuzzy_match_catalog_entry_id = fuzzy_match_catalog_entry_id
     existing.fuzzy_match_score = fuzzy_match_score
+    existing.absent_since = None  # seen again this scan
     return existing
+
+
+def _retire_absent_apps(
+    db: Session, tenant_id: uuid.UUID, present_identifiers: set[str], seen_at: datetime
+) -> int:
+    """Flags apps this scan did not find, so revoked grants stop being reported
+    as current usage.
+
+    A completed scan is an authoritative snapshot of what the IdP currently
+    grants: an app missing from it means every employee revoked it (or an admin
+    did). Without this the inventory only ever grows, and 'Notion AI - 2 users'
+    stays on the dashboard forever, which is exactly the number an operator
+    would act on. Rows are marked, not deleted, because an AppDecision may hang
+    off them and first_seen/absent_since together are the audit trail of when
+    the app was in use. Only reached on the success path - a failed scan
+    collected nothing and must never be read as 'everything is gone'.
+    """
+    stale = db.execute(
+        select(DiscoveredApp).where(
+            DiscoveredApp.tenant_id == tenant_id,
+            DiscoveredApp.absent_since.is_(None),
+        )
+    ).scalars().all()
+
+    retired = 0
+    for row in stale:
+        if row.app_identifier in present_identifiers:
+            continue
+        row.absent_since = seen_at
+        row.user_count = 0
+        # The per-OU breakdown is a live headcount; keeping it would leak a
+        # count for a grant nobody holds any more.
+        db.execute(
+            delete(DiscoveredAppOrgUnit).where(
+                DiscoveredAppOrgUnit.discovered_app_id == row.id
+            )
+        )
+        retired += 1
+    return retired
 
 
 def _upsert_org_unit_counts(
