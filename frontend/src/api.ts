@@ -48,6 +48,9 @@ export interface DiscoveredApp {
   status: "known" | "unknown";
   first_seen: string;
   last_seen: string;
+  // Non-null once a completed scan stopped finding the app; such apps are
+  // served in Inventory.retired, never in known/unknown.
+  absent_since: string | null;
   org_units: OrgUnitBreakdown[];
   act_risk_tier: string;
   scope_risk_tier: string;
@@ -60,6 +63,7 @@ export interface DiscoveredApp {
 export interface Inventory {
   known: DiscoveredApp[];
   unknown: DiscoveredApp[];
+  retired: DiscoveredApp[];
   org_units_suppressed: number;
 }
 

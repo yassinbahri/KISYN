@@ -129,7 +129,12 @@ def test_inventory_starts_empty(tenant_with_key) -> None:
             f"/tenants/{tenant_id}/inventory", headers={"X-API-Key": plaintext}
         )
     assert response.status_code == 200
-    assert response.json() == {"known": [], "unknown": [], "org_units_suppressed": 0}
+    assert response.json() == {
+        "known": [],
+        "unknown": [],
+        "retired": [],
+        "org_units_suppressed": 0,
+    }
 
 
 def test_scan_without_notice_returns_428(tenant_with_key) -> None:
@@ -229,7 +234,12 @@ def test_tenant_isolation_prevents_cross_tenant_data_access(two_tenants_with_key
             f"/tenants/{tenant_b_id}/inventory", headers={"X-API-Key": tenant_b_key}
         )
         assert response.status_code == 200
-        assert response.json() == {"known": [], "unknown": [], "org_units_suppressed": 0}
+        assert response.json() == {
+            "known": [],
+            "unknown": [],
+            "retired": [],
+            "org_units_suppressed": 0,
+        }
 
         # Tenant B's key against tenant A's id: rejected outright, not just filtered.
         response = client.get(

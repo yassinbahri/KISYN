@@ -17,7 +17,7 @@ function loadViewState(): Partial<ViewState> {
 
 type SortKey = "name" | "risk" | "act" | "scope" | "users" | "last_seen";
 type SortDir = "asc" | "desc";
-type Tab = "known" | "unknown";
+type Tab = "known" | "unknown" | "retired";
 
 const SEVERITY: Record<string, number> = {
   unclassified: 0,
@@ -87,6 +87,9 @@ function SortableHeader({
 const TABS: { key: Tab; label: string }[] = [
   { key: "known", label: "Known" },
   { key: "unknown", label: "Unknown" },
+  // Apps a later scan stopped finding. Separate tab, not mixed into the two
+  // above, so the headline counts only ever describe live exposure.
+  { key: "retired", label: "No longer granted" },
 ];
 
 export function AppTable({
@@ -133,7 +136,7 @@ export function AppTable({
     document.getElementById(`tab-${nextTab}`)?.focus();
   }
 
-  const apps = tab === "known" ? inventory.known : inventory.unknown;
+  const apps = inventory[tab] ?? [];
   const filtered = query.trim()
     ? apps.filter((a) => a.display_name.toLowerCase().includes(query.trim().toLowerCase()))
     : apps;
@@ -170,19 +173,29 @@ export function AppTable({
       </div>
 
       <div id="inventory-tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "retired" && sorted.length > 0 && (
+          <p className="table-note">
+            These tools were discovered in an earlier scan but the latest scan no longer
+            finds any grant for them — every account has disconnected them, or an admin
+            revoked access. They are excluded from the counts above and from the PDF
+            export, and kept here so a past decision stays traceable.
+          </p>
+        )}
         {sorted.length === 0 ? (
           <p className="empty-state">
             {apps.length === 0
               ? tab === "known"
                 ? "No known AI tools discovered yet."
-                : "No unclassified tools — everything discovered matches the catalogue."
+                : tab === "unknown"
+                  ? "No unclassified tools — everything discovered matches the catalogue."
+                  : "No tools have been dropped since the first scan."
               : "No tools match that filter."}
           </p>
         ) : (
           <div className="table-scroll">
             <table className="inventory-table">
               <caption className="visually-hidden">
-                {tab === "known" ? "Known" : "Unknown"} AI tools, {sorted.length} shown
+                {TABS.find((t) => t.key === tab)?.label} AI tools, {sorted.length} shown
               </caption>
               <thead>
                 <tr>

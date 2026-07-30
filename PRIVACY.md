@@ -14,7 +14,7 @@ This document describes the data this tool touches, in plain terms, for complian
 ## What we never collect
 
 - **No message, file, or email content.** We never read the substance of anything employees produce with these AI tools.
-- **No per-user records in storage.** Individual employee identifiers (emails, user IDs) are used only transiently, in memory, during a scan to de-duplicate and count distinct users. They are dropped before anything is written to the database — only the resulting count is persisted. See `app/pipeline/aggregate.py`.
+- **No per-user records in storage.** Individual employee identifiers (emails, user IDs) are used only transiently, in memory, during a scan to de-duplicate and count distinct users. They are dropped before anything is written to the database — only the resulting count is persisted. See `app/pipeline/aggregate.py`. This holds on the failure path too: collectors call the provider once per user, so a mid-scan API error can carry that employee's address in its message, and the stored diagnostic is redacted before it is written (`app/pipeline/run.py::redact_scan_error`).
 - **No write access.** The tool never modifies, revokes, or approves anything in your identity provider. All API scopes requested are read-only.
 - **No data outside the EEA.** Processing and storage are kept within the EEA; no dependency in the MVP ships data outside it.
 
@@ -40,6 +40,7 @@ Norwegian law (Arbeidsmiljøloven §9-1/9-2) requires employers to inform, and f
 The claims above are backed by automated tests, not only this document:
 
 - `backend/tests/test_pipeline.py::test_no_user_identifier_columns_on_discovered_app` and `test_scan_aggregates_and_drops_user_identifiers` assert no user identifier ever reaches the stored inventory.
+- `backend/tests/test_pipeline.py::test_failed_scan_error_does_not_persist_employee_identifiers` asserts a collector error stored on a failed scan carries no employee address, while still keeping the status code an operator needs.
 - `backend/tests/test_pipeline.py::test_org_unit_breakdown_suppresses_groups_below_k_anonymity_floor` asserts a department's count is never persisted (or left stale) below the anonymity threshold.
 - `backend/tests/test_api.py::test_tenant_isolation_prevents_cross_tenant_data_access` asserts one tenant's API key cannot see another tenant's data.
 - `backend/tests/test_api.py::test_scan_without_notice_returns_428` asserts scanning is blocked until the employee notice is on file.

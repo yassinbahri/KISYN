@@ -26,6 +26,11 @@ class DiscoveredApp(Base):
     user_count: Mapped[int] = mapped_column(default=0)
     first_seen: Mapped[datetime]
     last_seen: Mapped[datetime]
+    # Set when a completed scan no longer finds this app, cleared when it comes
+    # back. The row is kept rather than deleted so an AppDecision made about it
+    # survives, but the inventory must not keep reporting a revoked app as
+    # current usage - see _retire_absent_apps in app/pipeline/run.py.
+    absent_since: Mapped[datetime | None] = mapped_column(default=None)
     risk_level: Mapped[str | None] = mapped_column(RiskLevel, default=None)
     status: Mapped[str] = mapped_column(String(20), default="unknown")
     # Deterministic scope-sensitivity scoring (app/compliance/scope_risk.py) -

@@ -262,6 +262,7 @@ def get_inventory(
             status=app.status,
             first_seen=app.first_seen,
             last_seen=app.last_seen,
+            absent_since=app.absent_since,
             org_units=[
                 OrgUnitBreakdownOut(org_unit=row.org_unit, user_count=row.user_count)
                 for row in org_units_by_app.get(app.id, [])
@@ -274,8 +275,20 @@ def get_inventory(
             decision=_decision_out(app.id),
         )
 
-    known = [to_out(a) for a in apps if a.status == "known"]
-    unknown = [to_out(a) for a in apps if a.status == "unknown"]
+    # Retired apps are excluded from known/unknown rather than dropped: the
+    # dashboard's counts must describe what employees can use *now*, or an
+    # operator chases a tool that was already revoked.
+    current = [a for a in apps if a.absent_since is None]
+    known = [to_out(a) for a in current if a.status == "known"]
+    unknown = [to_out(a) for a in current if a.status == "unknown"]
+    retired = [
+        to_out(a)
+        for a in sorted(
+            (a for a in apps if a.absent_since is not None),
+            key=lambda a: a.absent_since,
+            reverse=True,
+        )
+    ]
 
     latest_scan = db.execute(
         select(ScanRun)
@@ -285,7 +298,12 @@ def get_inventory(
     ).scalar_one_or_none()
     org_units_suppressed = (latest_scan.stats_json.get("org_units_suppressed", 0) if latest_scan else 0)
 
-    return InventoryOut(known=known, unknown=unknown, org_units_suppressed=org_units_suppressed)
+    return InventoryOut(
+        known=known,
+        unknown=unknown,
+        retired=retired,
+        org_units_suppressed=org_units_suppressed,
+    )
 
 
 @router.get("/scans", response_model=list[ScanRunOut])
@@ -424,8 +442,13 @@ def export_inventory_report(
     grant semantics)."""
     _require_matching_tenant(tenant_id, tenant)
 
+    # Same current-only filter as the inventory endpoint — the docstring above
+    # promises every headline number in the PDF reconciles against that table.
     apps = db.execute(
-        select(DiscoveredApp).where(DiscoveredApp.tenant_id == tenant.id)
+        select(DiscoveredApp).where(
+            DiscoveredApp.tenant_id == tenant.id,
+            DiscoveredApp.absent_since.is_(None),
+        )
     ).scalars().all()
     assessments_by_app: dict[uuid.UUID, AppUseCaseAssessment] = {
         a.discovered_app_id: a
