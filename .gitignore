@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+node_modules/
+.DS_Store
+
+# --- separate repo: residency tracker is pushed to its own remote (ResidenAI) ---
+residency-tracker/
+
+# operator/agent + scratch artifacts (never publish)
+.claude/
+.playwright-mcp/
+/tests/
+/playwright-audit-results/
+*.png
+*.pdf
+*.html

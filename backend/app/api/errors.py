@@ -1,0 +1,8 @@
+from fastapi import HTTPException
+
+
+def api_error(status_code: int, error_code: str, message: str) -> HTTPException:
+    """Stable, machine-readable error shape: {"error_code": ..., "message": ...}
+    so callers (the dashboard, or any future integration) can branch on
+    `error_code` instead of string-matching `message`."""
+    return HTTPException(status_code=status_code, detail={"error_code": error_code, "message": message})

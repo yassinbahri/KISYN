@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: shadowai
+      POSTGRES_PASSWORD: shadowai
+      POSTGRES_DB: shadowai
+    ports:
+      - "5432:5432"
+    volumes:
+      - shadowai_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shadowai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://shadowai:shadowai@postgres:5432/shadowai
+      CREDENTIAL_MASTER_KEY: ${CREDENTIAL_MASTER_KEY:?set CREDENTIAL_MASTER_KEY in docker/.env, see docker/.env.example}
+      # Named-user Entra SSO (optional — API-key auth still works if unset).
+      ENTRA_AUDIENCE: ${ENTRA_AUDIENCE:-}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-insecure-session-secret-change-me}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ../frontend
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+      # When set, the dashboard offers "Sign in with Microsoft" (Entra SSO)
+      # and stops using the localStorage API key. Unset = legacy API-key login.
+      VITE_ENTRA_CLIENT_ID: ${ENTRA_AUDIENCE:-}
+      VITE_ENTRA_AUTHORITY: ${VITE_ENTRA_AUTHORITY:-}
+      VITE_ENTRA_REDIRECT_URI: ${VITE_ENTRA_REDIRECT_URI:-http://localhost:5173}
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+
+volumes:
+  shadowai_pgdata:
