@@ -93,7 +93,7 @@ pip install -e ".[enrichment]"   # llama-cpp-python; needs a working C++ toolcha
 
 `docker/docker-compose.yml` is local-dev only (plain HTTP, dev-grade Postgres). Before running this for real:
 
-- **TLS everywhere, HTTPS-only.** Terminate TLS at a reverse proxy / load balancer in front of the API and dashboard, and redirect HTTP to HTTPS. The app itself is stateless (API-key auth, no cookies), so this is an infrastructure concern, not application code.
+- **TLS everywhere, HTTPS-only.** Terminate TLS at a reverse proxy / load balancer in front of the API and dashboard, and redirect HTTP to HTTPS. Terminating TLS is infrastructure work, but two application settings depend on it and are **not** safe at their defaults: set `SESSION_COOKIE_SECURE=true` (the Entra SSO session cookie `sa_session` is set with `secure=False` by default, so over plain HTTP it travels in the clear) and override `SESSION_SECRET`, which otherwise falls back to a known dev value that would let anyone forge a session. API-key-only deployments issue no cookie, but any deployment with SSO enabled does.
 - **EEA-only hosting.** Host Postgres, the API, and any secrets manager in an EEA region; audit any new dependency added later for where it processes/stores data.
 - **Secrets provider.** Swap `EnvSecretsProvider` (`app/core/secrets.py`) for one backed by your cloud secrets manager before setting a real `CREDENTIAL_MASTER_KEY` — don't run production off a plain environment variable.
 - **Tenant/credential provisioning** stays a CLI/operator action (`scripts/create_tenant.py`, `scripts/set_google_credential.py`), not an HTTP endpoint — there is deliberately no self-serve signup in v1.

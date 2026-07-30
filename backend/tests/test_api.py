@@ -92,7 +92,11 @@ def test_missing_api_key_is_rejected(tenant_with_key) -> None:
     tenant_id, _ = tenant_with_key
     with TestClient(app) as client:
         response = client.get(f"/tenants/{tenant_id}/inventory")
-    assert response.status_code == 422  # missing required header
+    # X-API-Key is optional at the FastAPI layer (a session cookie is the other
+    # accepted credential), so no credential at all is an auth failure rather
+    # than a request-validation error.
+    assert response.status_code == 401
+    assert response.json()["detail"]["error_code"] == "not_authenticated"
 
 
 def test_invalid_api_key_is_rejected(tenant_with_key) -> None:
@@ -102,7 +106,9 @@ def test_invalid_api_key_is_rejected(tenant_with_key) -> None:
             f"/tenants/{tenant_id}/inventory", headers={"X-API-Key": "not-a-real-key"}
         )
     assert response.status_code == 401
-    assert response.json()["detail"]["error_code"] == "invalid_api_key"
+    # Cookie and API-key rejection deliberately share one error code: telling
+    # a caller which of the two failed leaks whether a key exists.
+    assert response.json()["detail"]["error_code"] == "not_authenticated"
 
 
 def test_tenant_cannot_access_another_tenants_inventory(tenant_with_key) -> None:
