@@ -12,5 +12,7 @@ class MatchedGrant:
 
 
 def match(grant: NormalizedGrant, catalog: list[CatalogEntry]) -> MatchedGrant:
-    entry = match_grant(catalog, grant.app_identifier, grant.domain)
+    entry = match_grant(
+        catalog, grant.app_identifier, grant.domain, display_name=grant.display_name
+    )
     return MatchedGrant(grant=grant, catalog_entry=entry)

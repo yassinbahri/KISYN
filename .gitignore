@@ -21,3 +21,6 @@ residency-tracker/
 *.png
 *.pdf
 *.html
+# ...but the Vite entry point is real source, not a scratch artifact: without
+# it `vite build`/`vite dev` fail with "Could not resolve entry module".
+!frontend/index.html
