@@ -1,14 +1,14 @@
 # Shadow-AI Discovery
 
-Privacy-preserving, agentless discovery of shadow AI usage for EU AI Act (KI-loven) compliance reporting. See [Project.md](Project.md) for the full build spec.
+Privacy-preserving, agentless discovery of shadow AI usage for EU AI Act (KI-loven) compliance reporting. See [Project.md](docs/Project.md) for the full build spec.
 
 ## Status
 
-MVP scope (Milestones 1-7) implemented: backend skeleton, catalogue, Google Workspace collector, discovery pipeline, authenticated API, dashboard, and a security pass (encrypted credentials, audit logging, tenant isolation). See [PRIVACY.md](PRIVACY.md) for what is and isn't collected.
+MVP scope (Milestones 1-7) implemented: backend skeleton, catalogue, Google Workspace collector, discovery pipeline, authenticated API, dashboard, and a security pass (encrypted credentials, audit logging, tenant isolation). See [PRIVACY.md](docs/PRIVACY.md) for what is and isn't collected.
 
 Beyond the MVP: a Microsoft Entra ID collector (multi-IdP), department/org-unit breakdown with a k-anonymity floor, a use-case questionnaire mapping discovered apps to EU AI Act risk tiers, and an employee notice/consultation record that gates scanning per Arbeidsmiljøloven §9-1/9-2.
 
-Also: a deterministic scope-sensitivity score, advisory-only fuzzy catalogue matching for unfamiliar app names, and an optional local-LLM "unknown app dossier" that drafts a suggested catalogue entry from a vendor's public homepage — self-hosted, EEA-only, human-approved, off by default. See [PRIVACY.md](PRIVACY.md#local-ai-not-third-party-ai).
+Also: a deterministic scope-sensitivity score, advisory-only fuzzy catalogue matching for unfamiliar app names, and an optional local-LLM "unknown app dossier" that drafts a suggested catalogue entry from a vendor's public homepage — self-hosted, EEA-only, human-approved, off by default. See [PRIVACY.md](docs/PRIVACY.md#local-ai-not-third-party-ai).
 
 ## Local development
 
